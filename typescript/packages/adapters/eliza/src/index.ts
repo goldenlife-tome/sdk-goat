@@ -4,18 +4,20 @@ import {
     getDeferredTools,
     parametersToJsonExample,
     addParametersToDescription,
+    type ChainForWalletClient,
+    type DeferredTool,
 } from "@goat-sdk/core";
-
 import {
     type Action,
+    generateText,
     type HandlerCallback,
     type IAgentRuntime,
     type Memory,
     ModelClass,
     type State,
+    composeContext,
+    generateObject,
 } from "@ai16z/eliza";
-import { composeContext, generateObject } from "@ai16z/eliza";
-import type { ChainForWalletClient } from "@goat-sdk/core";
 
 type GetOnChainActionsParams<TWalletClient extends WalletClient> = {
     chain: ChainForWalletClient<TWalletClient>;
@@ -37,32 +39,88 @@ export async function getOnChainActions<TWalletClient extends WalletClient>({
         supportsSmartWallets,
     });
 
-    const actions: Action[] = tools.map((tool) => {
-        return {
-            name: tool.name.toUpperCase(),
-            similes: [],
-            description: tool.description,
-            validate: async (runtime: IAgentRuntime, message: Memory) => {
-                return true;
-            },
-            handler: async (
-                runtime: IAgentRuntime,
-                message: Memory,
-                state: State,
-                _options: { [key: string]: unknown },
-                callback?: HandlerCallback
-            ): Promise<boolean> => {
-                const walletClient = await getWalletClient(runtime);
+    return tools.map((tool) => createAction(tool, getWalletClient));
+}
 
+function createAction<TWalletClient extends WalletClient>(
+    tool: DeferredTool<TWalletClient>,
+    getWalletClient: (runtime: IAgentRuntime) => Promise<TWalletClient>
+): Action {
+    return {
+        name: tool.name.toUpperCase(),
+        similes: [],
+        description: tool.description,
+        validate: async () => true,
+        handler: async (
+            runtime: IAgentRuntime,
+            message: Memory,
+            state: State | undefined,
+            options?: Record<string, unknown>,
+            callback?: HandlerCallback
+        ): Promise<boolean> => {
+            try {
+                const walletClient = await getWalletClient(runtime);
                 let currentState =
                     state ?? (await runtime.composeState(message));
                 currentState = await runtime.updateRecentMessageState(
                     currentState
                 );
 
-                // Compose context for parameter extraction
-                const contextTemplate = `Respond with a JSON markdown block containing only the extracted values for action "${tool.name
-                }". Use null for any values that cannot be determined.
+                const parameterContext = composeParameterContext(
+                    tool,
+                    currentState
+                );
+                const parameters = await generateParameters(
+                    runtime,
+                    parameterContext
+                );
+
+                const parsedParameters = tool.parameters.safeParse(parameters);
+                if (!parsedParameters.success) {
+                    callback?.({
+                        text: `Invalid parameters for action ${tool.name}: ${parsedParameters.error.message}`,
+                        content: { error: parsedParameters.error.message },
+                    });
+                    return false;
+                }
+
+                const result = await tool.method(
+                    walletClient,
+                    parsedParameters.data
+                );
+                const responseContext = composeResponseContext(
+                    tool,
+                    result,
+                    currentState
+                );
+                const response = await generateResponse(
+                    runtime,
+                    responseContext
+                );
+
+                callback?.({ text: response, content: result });
+                return true;
+            } catch (error) {
+                const errorMessage =
+                    error instanceof Error ? error.message : String(error);
+                callback?.({
+                    text: `Error executing action ${tool.name}: ${errorMessage}`,
+                    content: { error: errorMessage },
+                });
+                return false;
+            }
+        },
+        examples: [],
+    };
+}
+
+function composeParameterContext<TWalletClient extends WalletClient>(
+    tool: DeferredTool<TWalletClient>,
+    state: State
+): string {
+    const contextTemplate = `Respond with a JSON markdown block containing only the extracted values for action "${
+        tool.name
+    }". Use null for any values that cannot be determined.
 
 Example response:
 \`\`\`json
@@ -72,68 +130,47 @@ ${parametersToJsonExample(tool.parameters)}
 {{recentMessages}}
 
 Given the recent messages, extract the following information for the action "${
-                    tool.name
-                }":
+        tool.name
+    }":
 ${addParametersToDescription("", tool.parameters)}
 `;
+    return composeContext({ state, template: contextTemplate });
+}
 
-                const context = composeContext({
-                    state: currentState,
-                    template: contextTemplate,
-                });
-
-                // Generate parameters using AI
-                const parameters = await generateObject({
-                    runtime,
-                    context,
-                    modelClass: ModelClass.SMALL,
-                });
-
-                // Validate parameters using the tool's schema
-                const parsedParameters = tool.parameters.safeParse(parameters);
-
-                if (!parsedParameters.success) {
-                    if (callback) {
-                        callback({
-                            text: `Invalid parameters for action ${tool.name}: ${parsedParameters.error.message}`,
-                            content: { error: parsedParameters.error.message },
-                        });
-                    }
-                    return false;
-                }
-
-                // Execute the tool's method
-                try {
-                    const result = await tool.method(
-                        walletClient,
-                        parsedParameters.data
-                    );
-
-                    if (callback) {
-                        callback({
-                            text: `Action ${tool.name} executed successfully.`,
-                            content: result,
-                        });
-                    }
-
-                    return true;
-                } catch (error: unknown) {
-                    if (callback) {
-                        const errorMessage =
-                            error instanceof Error
-                                ? error.message
-                                : String(error);
-                        callback({
-                            text: `Error executing action ${tool.name}: ${errorMessage}`,
-                            content: { error: errorMessage },
-                        });
-                    }
-                    return false;
-                }
-            },
-            examples: [],
-        } as Action;
+async function generateParameters(
+    runtime: IAgentRuntime,
+    context: string
+): Promise<unknown> {
+    return generateObject({
+        runtime,
+        context,
+        modelClass: ModelClass.SMALL,
     });
+}
 
-    return actions;
+function composeResponseContext<TWalletClient extends WalletClient>(
+    tool: DeferredTool<TWalletClient>,
+    result: unknown,
+    state: State
+): string {
+    const responseTemplate = `
+The action "${tool.name}" was executed successfully.
+Here is the result:
+${JSON.stringify(result)}
+
+Respond to the message knowing that the action was successful and these were the previous messages:
+{{recentMessages}}
+  `;
+    return composeContext({ state, template: responseTemplate });
+}
+
+async function generateResponse(
+    runtime: IAgentRuntime,
+    context: string
+): Promise<string> {
+    return generateText({
+        runtime,
+        context,
+        modelClass: ModelClass.SMALL,
+    });
 }
