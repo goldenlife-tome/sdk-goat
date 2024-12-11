@@ -15,7 +15,9 @@
         "@lit-protocol/lit-node-client": "catalog:",
         "@lit-protocol/wrapped-keys": "catalog:",
         "@solana/web3.js": "catalog:",
+        "@chromia/ft4": "catalog:",
         "abitype": "^1.0.6",
+        "postchain-client": "catalog:",
         "viem": "catalog:",
         "zod": "catalog:"
     },
