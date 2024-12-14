@@ -12,6 +12,7 @@
     "module": "./dist/index.mjs",
     "types": "./dist/index.d.ts",
     "dependencies": {
+        "@aptos-labs/ts-sdk": "^1.33.1",
         "@lit-protocol/lit-node-client": "catalog:",
         "@lit-protocol/wrapped-keys": "catalog:",
         "@solana/web3.js": "catalog:",
