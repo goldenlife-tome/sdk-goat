@@ -45,8 +45,8 @@ pnpm ts-node index.ts
 ```
 
 2. Chat with the agent:
-- Swap USDC for PEPE
-- Swap PEPE for USDC
+- Swap 1 USDC for PEPE
+- Swap 100 PEPE for USDC
 - Check your balance again to see the tokens you just swapped
 
 ## Using in production
