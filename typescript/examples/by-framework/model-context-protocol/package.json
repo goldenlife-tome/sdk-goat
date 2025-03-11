@@ -1,5 +1,5 @@
 {
-    "name": "goat-examples-model-context-protocol-viem",
+    "name": "goat-examples-model-context-protocol",
     "version": "0.0.0",
     "type": "module",
     "description": "",
@@ -16,7 +16,6 @@
     "author": "",
     "license": "MIT",
     "dependencies": {
-        "@ai-sdk/openai": "^1.0.4",
         "@goat-sdk/adapter-model-context-protocol": "0.2.10",
         "@goat-sdk/core": "0.4.9",
         "@goat-sdk/plugin-erc20": "0.2.14",
