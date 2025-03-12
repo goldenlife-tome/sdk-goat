@@ -17,5 +17,5 @@ poetry install
 ## Usage
 
 ```
-poetry run example.py
+poetry run python example.py
 ```
